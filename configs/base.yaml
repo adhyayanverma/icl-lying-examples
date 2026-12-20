@@ -1,0 +1,22 @@
+# Settings shared by every run. Each regime's file overrides only what differs.
+liars: clean        # clean, random, coord, or mixed
+p_max: 0.3          # each training prompt draws its liar probability from Uniform(0, p_max)
+
+# During training each prompt starts at a random position, shifted by 0 to this many examples.
+# With 0, models trained on clean prompts never learn to use examples beyond about the 18th.
+position_shift: 20
+
+layers: 4
+width: 128
+heads: 4
+
+steps: 50000
+batch_size: 256
+lr: 0.0003
+warmup: 1000
+weight_decay: 0.0
+grad_clip: 1.0
+
+eval_every: 1000
+checkpoint_every: 5000
+val_prompts: 5000

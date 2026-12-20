@@ -1,0 +1,4 @@
+liars: mixed
+layers: 8
+width: 92
+steps: 100000   # twice the training of mixed_depth8, same size

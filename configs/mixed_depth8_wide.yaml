@@ -1,0 +1,3 @@
+liars: mixed
+layers: 8
+width: 128   # twice the parameters of the other depth models (about 1.6M)

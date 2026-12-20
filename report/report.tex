@@ -1,0 +1,439 @@
+% Project report, IEEE conference format. Build from this folder:  pdflatex report.tex  (twice, for references).
+% Figures are read straight from ../results/test/figures/, so the report always shows the saved test results.
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,allcolors=blue!50!black]{hyperref}
+
+\graphicspath{{../results/test/figures/}{figures/}}
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcommand{\w}{\mathbf{w}}
+\newcommand{\x}{\mathbf{x}}
+
+\begin{document}
+
+\title{Can Transformers Spot Lying Examples in Their Context?}
+\author{\IEEEauthorblockN{Adhyayan Verma (av4159), Shreyas Kaldate (sk12898), Sumit Shah (sks9535)}
+\IEEEauthorblockA{NYU Deep Learning, Fall 2026, Project 3\\
+Code and saved results: \url{https://github.com/adhyayanverma/icl-lying-examples}}}
+\maketitle
+
+\begin{abstract}
+A transformer that learns from examples in its prompt has to trust those examples. We ask what
+happens when some of them are wrong. Following Garg et al.~\cite{garg}, we train small transformers
+to do linear regression in context, and then replace a fraction of the examples with ``liars'' whose
+labels follow a different rule. A model trained on clean prompts fails exactly as ridge regression does.
+Training with liars cuts the error by a factor of two to three at 30\% liars, but our 4-layer models still
+trail Huber regression, and all models are far behind an EM method that is told how liars are
+generated. Depth helps at a fixed parameter count: an 8-layer model ties or narrowly beats Huber at 30\% liars.
+A gradient-based influence test shows that the models do discount liars, only
+weakly: liars keep about two thirds of an honest example's influence. Liars placed early in the prompt
+hurt about twice as much as liars placed late.
+\end{abstract}
+
+\section{Introduction}
+
+In-context learning lets a model pick up a task from a handful of examples in its prompt. The examples
+are usually assumed to be correct. In practice they may come from retrieved documents, user input or
+scraped data, and some will be wrong. A learner that averages over everything it is shown inherits every
+error; a robust learner would notice that a few examples disagree with the rest and discount them.
+
+We study this in the cleanest setting we could find. Garg et al.~\cite{garg} showed that a transformer
+trained on prompts of the form $(\x_1, y_1, \dots, \x_k, y_k, \x_\text{query})$ with $y_i = \w\cdot\x_i$
+learns to predict $\w\cdot\x_\text{query}$ about as well as least squares. Here the right answer and the
+best classical methods are known, so the transformer can be compared against them directly.
+
+\textbf{Question.} When some examples in the prompt have labels that follow a different rule, can a
+transformer learn to discount them, and does that ability carry over to kinds of wrong labels it was
+not trained on?
+
+Our liars are designed so that no single example gives itself away: a liar's label has exactly the same
+distribution as an honest one. Liars can only be found by checking examples against each other. We
+compare \emph{random} liars, which each follow their own rule, with \emph{coordinated} liars, which all
+follow the same wrong rule, and we hold out \emph{loud} liars (large label shifts) as a kind never seen
+in training.
+
+\textbf{Findings} (test prompts; error is 0 for a perfect prediction and 1 for always predicting zero).
+\begin{itemize}
+\item We reproduce the baseline: a transformer trained on clean prompts tracks ridge regression
+      (error 0.0048 against 0.0043 with 20 examples), and with liars it fails just as ridge does.
+\item Training with liars lowers the error at 30\% liars from 0.29 to about 0.10 (random) and from
+      0.33 to about 0.14 (coordinated). This is still worse than Huber regression (0.077 and 0.125), and
+      roughly 6 to 10 times worse than EM.
+\item Robustness depends only slightly on which kind of liar was seen in training, until the liars are
+      of a new kind: on loud liars the model trained with random liars is as bad as ridge.
+\item With parameters held at 0.8M, error with liars falls steadily from 1 to 8 layers. The 8-layer
+      model ties Huber on random liars and is slightly ahead on coordinated ones.
+\item The models discount liars softly. Low influence identifies liars with AUROC 0.70--0.77,
+      against 0.84--0.85 for Huber. At a 50/50 split the models hedge between the two rules rather
+      than choose one.
+\item Position matters: the same liars hurt about twice as much at the start of the prompt as at the end.
+\end{itemize}
+
+\section{Related work}
+
+\textbf{In-context regression.} Garg et al.~\cite{garg} introduced the setting we use and found that
+transformers match least squares on linear functions. Later work asked which algorithm the trained
+model implements: Aky\"urek et al.~\cite{akyurek} and von Oswald et al.~\cite{vonoswald} relate it to
+ridge regression and gradient descent, Bai et al.~\cite{bai} show that transformers can select between
+algorithms in context, and Ravent\'os et al.~\cite{raventos} show that the solution depends on how
+diverse the training tasks are. All of these assume the examples are correct.
+
+\textbf{Wrong or noisy examples.} Min et al.~\cite{min} found that language models are often barely
+affected when demonstration labels are replaced, which raises the question of how much labels are used
+at all; in our task the labels are the only source of information. Cheng et al.~\cite{cheng} test
+in-context regression with noisy labels and with noise added during training. Cao et al.~\cite{cao}
+study heavy-tailed and non-i.i.d.\ noise and compare with classical estimators. Anwar et
+al.~\cite{anwar} study the adversarial case, where examples are optimized to hijack the prediction, and
+adversarial training as a defense. Jin et al.~\cite{jin} analyze in-context learning for mixtures of linear
+regressions and compare with EM, which is close to our coordinated liars.
+
+\textbf{What we add.} Our liars are not noise added to a correct label and are not optimized against
+the model: they are internally consistent examples of a different rule. Within that setting we compare
+liars that agree with each other against liars that do not, vary where they sit in the prompt, measure
+each example's influence on the prediction directly, and compare against robust baselines that do and
+do not know how liars are generated. We read the abstracts and parts of these papers, not every page,
+so we do not claim that any of this is new to the literature.
+
+\section{Method}
+
+\subsection{Task and liars}
+Each prompt has its own honest rule $\w \sim N(0, I_d)$, with inputs $\x_i \sim N(0, I_d)$, dimension
+$d = 5$, $k = 20$ examples and label noise $\sigma = 0.25$. Each example is one of:
+\begin{itemize}
+\item \emph{Honest:} $y_i = \w\cdot\x_i + \sigma\varepsilon_i$.
+\item \emph{Random liar:} $y_i = \w'_i\cdot\x_i + \sigma\varepsilon_i$, with a fresh $\w'_i \sim N(0, I_d)$ for every liar.
+\item \emph{Coordinated liar:} $y_i = \w'\cdot\x_i + \sigma\varepsilon_i$, with one $\w' \sim N(0, I_d)$ shared by all liars in the prompt.
+\item \emph{Loud liar (test only):} the honest label shifted by $\pm 5\sqrt{d}$, sign chosen at random.
+\end{itemize}
+Seen one at a time, honest examples, random liars and coordinated liars are identically distributed.
+Random and coordinated liars differ in one respect only: whether they agree with each other. The target
+is always the honest, noise-free value $\w\cdot\x_\text{query}$, and the error is
+$(\hat y - \w\cdot\x_\text{query})^2 / d$, so that predicting zero scores 1.
+
+\subsection{Model and training}
+The prompt is a sequence of $2k+1 = 41$ tokens. Each $y_i$ is placed in the first coordinate of a
+zero vector of length $d$; a linear layer maps tokens to the model width and learned position
+embeddings are added. The model is a causal, pre-LayerNorm transformer with GELU activations and no
+dropout: 4 layers, 4 heads, width 128, about 0.8M parameters. A linear head predicts the target at every
+$\x$ token, and the loss is the mean error over those $k+1$ positions. The target is the honest value
+even at positions that hold a liar; otherwise the model would be trained to reproduce lies.
+
+We train with AdamW (learning rate $3\times10^{-4}$, 1{,}000 warmup steps, cosine decay, gradient
+clipping at 1) for 50{,}000 steps on batches of 256 freshly generated prompts. During training each
+prompt starts at a random position offset of 0 to 20 examples; Section~\ref{sec:lessons} explains why.
+
+There are four \textbf{training regimes}, identical except for the data: \emph{clean} (no liars),
+\emph{random}, \emph{coordinated}, and \emph{mixed} (each prompt is one or the other; ``trained on
+both'' in the figures). In the last three,
+each prompt draws a liar probability $p \sim U(0, 0.3)$ and each example lies with probability $p$.
+Every regime is trained with three seeds.
+
+\subsection{Baselines}
+\emph{Ridge} with $\lambda = \sigma^2$ is the Bayes-optimal predictor when there are no liars.
+\emph{Huber} regression (iteratively reweighted ridge, 50 iterations) is the standard robust
+method~\cite{huber}; it does not know how liars are generated. \emph{EM}~\cite{dempster} fits the true
+generative model, ``honest rule plus liars'', with 30 random starts and 40 iterations. One version
+assumes random liars and one assumes coordinated liars; the second finds two rules and weighs them by
+their posterior odds of being the honest one. EM is the demanding comparison, because, like a liar-trained
+transformer, it has been told what liars look like. The \emph{oracle} is ridge on the honest examples
+only. Huber's threshold (0.25) and EM's assumed liar rate (0.1) were chosen on validation prompts and
+then fixed.
+
+\subsection{Evaluation protocol}
+Prompts are generated, so the data splits are random seeds: training (one per model seed), validation
+and test. All design decisions and baseline settings used validation prompts. The test prompts were
+scored once, after everything was fixed, and every number in this report comes from that run. Each
+condition uses 10{,}000 prompts with exactly $\mathrm{round}(pk)$ liars, and every method sees the same
+prompts. Transformer results are means over three seeds, with the range given where it matters;
+classical methods have 95\% bootstrap intervals. The code has 84 automated checks, among them: no
+prediction depends on later tokens, the baselines reproduce a separate NumPy simulation, and ridge,
+Huber and the oracle are unaffected by shuffling the examples.
+
+\subsection{Hypotheses}
+We wrote six hypotheses, with pass conditions, before training (Table~\ref{tab:hyp}).
+The table was not changed after seeing results.
+
+\section{Results}
+
+\subsection{Reproducing the baseline}
+Figure~\ref{fig:clean} (left) repeats the central result of Garg et al.\ at small scale (their model
+had 12 layers and 9.5M parameters; ours has 4 layers and 0.8M). The clean-trained transformer follows
+ridge at every prompt length, including below $d$ examples where unregularized least squares breaks
+down. With 20 examples its error is 0.0048 against 0.0043 for ridge.
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[c]{0.36\textwidth}\centering
+\includegraphics[width=\textwidth]{fig1_clean_curve.pdf}
+\end{minipage}\hspace{0.05\textwidth}
+\begin{minipage}[c]{0.40\textwidth}\centering
+\includegraphics[width=\textwidth]{fig3_transfer.pdf}
+\end{minipage}
+\caption{\textbf{Left:} error on clean prompts against the number of examples. The clean-trained
+transformer follows ridge. \textbf{Right:} error at 30\% liars for each training regime (rows) and
+liar type (columns); darker is worse. Loud liars were never seen in training.}
+\label{fig:clean}
+\end{figure*}
+
+\subsection{How much do liars hurt?}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.80\textwidth]{fig2_liar_fraction.pdf}
+\caption{Error against the fraction of liars. Shading marks the liar fractions seen in training.
+Transformer lines are means of three seeds. At 50\% coordinated liars, a perfect hedge between the two
+rules scores 0.5, picking one rule at random scores 1, and following the liars scores 2.}
+\label{fig:fraction}
+\end{figure*}
+
+Figure~\ref{fig:fraction} is the main result. Three things stand out.
+
+\emph{The clean-trained model behaves like ridge.} Once liars are present, its error stays within
+5\% of ridge at every fraction, for random and coordinated liars alike (for example 0.181 against
+0.188 at 20\% random liars). Against these liars it has no robustness that ridge lacks.
+
+\emph{Liar training helps, but not enough.} At 30\% random liars the three liar-trained regimes score
+0.096--0.105, about three times lower than the clean model (0.288). They are still behind Huber (0.077)
+and far behind EM (0.017). With coordinated liars the picture is the same: 0.138--0.156 against
+0.334 for the clean model (more than a factor of two), 0.125 for Huber and 0.016 for EM. The gap to Huber is widest when liars are few:
+at 10\% the liar-trained models score 0.020--0.023 against 0.009. Only at 40\%, beyond the training
+range and where every practical method is poor, do they edge ahead of Huber (0.18--0.20 against 0.20
+for random liars).
+
+\emph{Robustness has a price.} With no liars, the liar-trained models score 0.0085 against 0.0048 for
+the clean model: about 1.8 times the error, although both are small.
+
+\subsection{Does robustness transfer between kinds of liar?}
+Figure~\ref{fig:clean} (right) crosses training regime with liar type at 30\%. Between random and
+coordinated liars the effect of the training regime is real but small. On coordinated liars, the
+coordinated-trained model scores 0.138 (seeds 0.132--0.149) and the random-trained model 0.156
+(0.152--0.161). On random liars the order reverses, 0.105 against 0.096, with seed ranges that just
+overlap. An effect of about 10\% is minor next to the factor of two to three gained from seeing any liars at all.
+
+Loud liars tell a different story. They should be the easy case, since their size gives them away, and
+Huber handles them (0.32). The random-trained model scores 2.32, close to ridge (2.64). The
+coordinated-trained model does best among the transformers (0.58), though its seeds range from 0.39 to
+0.70. EM, which assumes the wrong kind of liar, does no better than ridge here (2.5 and 7.2 for its two
+versions). Methods that learn or assume a specific kind of liar, including ours, can fail badly on
+another kind; Huber, which assumes nothing about liars, is the only method that does not break down in
+any column.
+
+\subsection{Does it matter where the liars are?}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.62\textwidth]{fig4_position.pdf}
+\caption{Error with 6 liars (30\%) placed first, last, or at random positions. The classical methods
+ignore order, so their markers coincide up to sampling noise.}
+\label{fig:position}
+\end{figure*}
+
+It does (Figure~\ref{fig:position}). With six coordinated liars, the mixed-trained model scores 0.202
+when the liars come first and 0.091 when they come last; over seeds the two ranges are 0.198--0.208
+and 0.082--0.107. For random liars the figures are 0.110 and 0.065. Huber is unaffected by order, so
+the comparison flips: with liars last the 4-layer transformer beats Huber (0.091 against 0.139 for
+coordinated liars), and with liars first it is clearly worse.
+
+A simple recency effect cannot explain this. On clean prompts the liar-trained models do give later
+examples more influence (0.087 for the first example, rising to 0.133 for the last, where ridge is
+flat at 0.10), which by itself would make late liars \emph{more} harmful. A possible explanation is
+that a causal model reads left to right: when a late liar arrives, the model can already compare it
+with the consensus so far, whereas an early liar is encoded before there is anything to compare it
+with. We did not test this explanation.
+
+\subsection{Do the models really discount liars?}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.80\textwidth]{fig5_influence.pdf}
+\caption{\textbf{Left:} how well low influence identifies liars, with 4 liars in 20 examples. Each
+marker is one seed. \textbf{Right:} influence of honest examples and of coordinated liars for two
+training regimes.}
+\label{fig:influence}
+\end{figure*}
+
+Low error does not show \emph{how} a model copes with liars. We therefore measure each example's
+influence on the output: the gradient of the prediction with respect to the label $y_i$, in absolute
+value, averaged over 32 query points. For 1{,}000 prompts with 4 liars, we compute the AUROC for
+``liars have lower influence than honest examples''. Ridge must score 0.5, because its influences do
+not depend on the labels, and the oracle scores 1.
+
+Figure~\ref{fig:influence} shows that the clean-trained model scores 0.50--0.51: it treats liars exactly
+as it treats honest examples. Liar-trained models score 0.70--0.74 on random and coordinated liars, so
+they do single liars out, but less sharply than Huber (0.84--0.85) or EM (0.86--0.89). The histograms
+show why. A coordinated liar's mean influence under the mixed-trained model is 0.105, against 0.152
+for an honest example, so liars keep about two thirds of their weight. Huber cuts them to about one
+sixth (0.024 against 0.138). The transformer has learned a soft down-weighting, not a rejection.
+
+Loud liars are identified well by every transformer, including the clean-trained one (0.95), which has
+never seen a liar. Since its error on loud liars is still 0.80, this probably reflects labels far
+outside the training range saturating the network, not a decision to ignore them.
+
+\subsection{Depth, and what limits the deeper model}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.74\textwidth]{fig6_depth.pdf}
+\caption{Mixed-trained models with 1, 2, 4 and 8 layers, all with about 0.8M parameters. Dashed lines
+show Huber on the same prompts. Small dots are individual seeds.}
+\label{fig:depth}
+\end{figure*}
+
+We retrained the mixed regime with 1, 2, 4 and 8 layers, choosing widths (256, 180, 128, 92) so that
+every model has about 0.8M parameters; differences therefore cannot come from size
+(Figure~\ref{fig:depth}). One layer cannot do the task even without liars (0.42). Each doubling of
+depth after that lowers the error under liars, and the influence AUROC rises in step: 0.50, 0.60, 0.73
+and 0.77 for random liars. The 8-layer model ties Huber at 30\% random liars (0.078 against 0.077) and
+is slightly ahead at 30\% coordinated liars (0.112, seeds 0.109--0.118, against 0.125 with a bootstrap
+interval of 0.116--0.135). It is still behind Huber at 20\% liars, and behind on identifying liars.
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Is the 8-layer model limited by its size or by its training time? Test error. The first row
+is a mean of three seeds; the next three models have one seed each.}
+\label{tab:size}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{Random liars} & \multicolumn{2}{c}{Coord.\ liars} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+8-layer model & No liars & 20\% & 30\% & 20\% & 30\% \\
+\midrule
+0.8M params, 50k steps  & 0.0066 & 0.031 & 0.078 & 0.035 & 0.112 \\
+1.6M params, 50k steps  & 0.0062 & 0.029 & 0.074 & 0.033 & 0.105 \\
+0.8M params, 100k steps & 0.0059 & 0.026 & 0.066 & 0.028 & 0.092 \\
+1.6M params, 100k steps & 0.0056 & 0.025 & 0.063 & 0.027 & 0.089 \\
+\midrule
+Huber & 0.0047 & 0.023 & 0.077 & 0.030 & 0.125 \\
+EM (matching liar type) & 0.0044 & 0.008 & 0.017 & 0.009 & 0.016 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+To see what holds the 8-layer model back, we doubled its parameters, its training steps, or both
+(Table~\ref{tab:size}). Doubling the training time lowers the error under liars by 15--20\%, well outside
+the spread between seeds. Doubling the parameters gives 5--7\%, only just beyond the range of the three
+baseline seeds; with a single seed per new model we do not rely on it. The longer-trained model beats Huber at 30\% of both
+kinds and at 20\% coordinated liars. Even so, it remains 4 to 6 times worse than EM at 30\%, and its
+influence AUROC barely moves (0.79 against 0.77 for random liars). More training narrows the gap to the
+best classical method slowly; it does not change the kind of solution.
+
+\subsection{Failure cases}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.56\textwidth]{fig7_sides.pdf}
+\caption{Which rule does a method follow when coordinated liars are 40\%, 50\% or 60\% of the prompt?
+Histograms of the weight $a$ on the honest rule, over 2{,}000 prompts.}
+\label{fig:sides}
+\end{figure*}
+
+\textbf{An even split.} With 10 honest and 10 coordinated examples nothing identifies the honest rule,
+so the best possible error is about 0.5, from predicting the average of the two rules. For each prompt we fit the
+model's predictions at 32 queries as $a\,(\w\cdot\x) + b\,(\w'\cdot\x)$, which describes them well
+(median $R^2$ of 0.90). Figure~\ref{fig:sides} shows the distribution of $a$. EM picks a side: it
+has $a \ge 0.75$ on 42\% of prompts and $a \le 0.25$ on 45\%. The transformers hedge: the
+mixed-trained model has a single broad peak around $a = 0.5$, with 57\% of prompts between 0.25 and
+0.75. The peak is wide, which is why the error (0.73) is above the 0.5 of a perfect hedge. As the liars
+go from 40\% to 60\%, the whole distribution slides from the honest rule to the liars' rule: the
+models follow the majority, as they should given their training.
+
+\textbf{The worst prompts.} For the mixed-trained model at 30\% coordinated liars, the worst 1\% of
+prompts account for 22\% of the total error (mean error 3.1 against 0.11 for the rest). These are not
+prompts where liars happen to resemble honest examples; if anything such liars are rarer there. They
+are prompts where the stakes are high and the evidence is thin: the query is larger (norm 2.75 against
+2.13), the honest and lying rules are further apart (3.70 against 2.99), and the honest examples
+are somewhat less informative, so that even the oracle's error is three times its usual value.
+
+\section{Discussion}
+
+\begin{table*}[!t]
+\centering\small
+\caption{The hypotheses written before training, and what the test results say.}
+\label{tab:hyp}
+\begin{tabular}{@{}p{0.03\textwidth}p{0.43\textwidth}p{0.46\textwidth}@{}}
+\toprule
+ & Hypothesis & Verdict \\
+\midrule
+H1 & A clean-trained transformer fails the way ridge does. & \textbf{Supported.} Within 5\% of ridge at every liar fraction, random or coordinated. \\
+H2 & A liar-trained transformer beats Huber at 20--40\% liars of the kind it was trained on. & \textbf{Not supported} at 4 layers (behind at 20\% and 30\%). Partly supported at 8 layers. \\
+H3 & Robustness is specific to the kind of liar seen in training. & \textbf{Weakly supported} between random and coordinated (about 10\%); strongly for loud liars. \\
+H4 & At a 50/50 split the model hedges instead of picking a side (error near 0.5, not 1). & \textbf{Partly supported.} One broad peak at $a = 0.5$, but the error is 0.73. \\
+H5 & Liar-trained models reduce the influence of liars, more than Huber does. & \textbf{Half supported.} AUROC 0.70--0.77, above chance but below Huber's 0.84--0.85. \\
+H6 & The position of the liars matters. & \textbf{Supported.} Liars first cost about twice as much as liars last. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{What we learned.} Table~\ref{tab:hyp} returns to the hypotheses. The short answer to our
+question is: partly. A transformer shown liars in training does learn to discount them, and the
+influence test confirms that the gain comes from treating liars differently, not from a general
+shrinking of predictions. But what it learns is a mild, graded down-weighting. It
+is less decisive than a sixty-year-old robust estimator and nowhere near a method that models liars
+explicitly, even though the transformer saw 12.8 million prompts generated by exactly that model.
+Depth and training time both move it in the right direction, and neither changes its character. The
+negative result on H2 is, to us, the most informative one: matching least squares on clean data, as in
+Garg et al., does not imply that a model will find the best algorithm for a harder version of the
+task at a similar budget.
+
+The transfer results are a caution about robustness that is learned from examples. It was specific in a way
+that was hard to predict: random and coordinated liars were nearly interchangeable in training, yet
+neither prepared the model well for loud liars, which are trivial for Huber.
+
+\textbf{Limitations.} The task is synthetic and linear, with one input dimension, one prompt length
+and one noise level. Our models are small and trained for far fewer steps than in Garg et al.\ (50{,}000
+against 500{,}000); Table~\ref{tab:size} shows that error was still falling, so part of the gap to the
+classical methods reflects our training budget. The size test has one seed per new model. Our liars are
+not chosen adversarially. The explanation we offer for the position effect is untested, and we did not
+look inside the model at attention patterns or circuits. Nothing here shows how large language models
+handle misinformation in their prompts.
+
+\subsection*{Lessons learned}\label{sec:lessons}
+\textbf{A good score hid a broken model.} Our first clean-trained model passed its accuracy check (error
+0.0053). The influence test, written for a later experiment, showed that it gave the 19th and 20th
+examples about 3\% of the influence ridge gives them: it had learned to use the first 18 examples and
+ignore the rest, because late examples barely improve a clean prediction and each position embedding is
+learned separately. Left alone, this would have made late liars look harmless and corrupted the
+position experiment. Training on longer prompts did not help. Starting each training prompt at a random
+position offset did: influence in the last positions returned to 1.1 times ridge's, at no cost in error.
+We now treat ``does every example matter as much as it should?'' as a check to run before trusting an
+error number.
+
+\textbf{Same seed, different prompts.} Random numbers drawn on the GPU differ between GPU models, so our
+validation numbers changed slightly when we moved to a different machine. All evaluation randomness is now drawn on
+the CPU, and results are identical across machines up to rounding.
+
+\textbf{Known-answer checks pay off.} Ridge must score an AUROC of 0.5, the oracle 1, and classical
+methods must ignore example order. These cost minutes to write and caught mistakes that the headline
+metric would not have.
+
+\section*{Contributions and Acknowledgments}
+\todo{Team: list what each member did. The handout requires this.}
+
+Compute: the 12 core models were trained on an RTX~3060 laptop GPU (about 15 minutes each), and the
+depth and size-test models and all final evaluation on Google Colab (L4 and T4 GPUs).
+
+Use of AI tools: an AI coding assistant was used throughout this project, including to write the code
+and to draft this report.
+
+\begin{thebibliography}{99}
+\bibitem{garg} S.~Garg, D.~Tsipras, P.~Liang, G.~Valiant. What can transformers learn in-context? A case study of simple function classes. \emph{NeurIPS}, 2022.
+\bibitem{akyurek} E.~Aky\"urek, D.~Schuurmans, J.~Andreas, T.~Ma, D.~Zhou. What learning algorithm is in-context learning? Investigations with linear models. \emph{ICLR}, 2023.
+\bibitem{vonoswald} J.~von Oswald, E.~Niklasson, E.~Randazzo, J.~Sacramento, A.~Mordvintsev, A.~Zhmoginov, M.~Vladymyrov. Transformers learn in-context by gradient descent. \emph{ICML}, 2023.
+\bibitem{bai} Y.~Bai, F.~Chen, H.~Wang, C.~Xiong, S.~Mei. Transformers as statisticians: provable in-context learning with in-context algorithm selection. \emph{NeurIPS}, 2023.
+\bibitem{raventos} A.~Ravent\'os, M.~Paul, F.~Chen, S.~Ganguli. Pretraining task diversity and the emergence of non-Bayesian in-context learning for regression. \emph{NeurIPS}, 2023.
+\bibitem{min} S.~Min, X.~Lyu, A.~Holtzman, M.~Artetxe, M.~Lewis, H.~Hajishirzi, L.~Zettlemoyer. Rethinking the role of demonstrations: what makes in-context learning work? \emph{EMNLP}, 2022.
+\bibitem{cheng} C.~Cheng, X.~Yu, H.~Wen, J.~Sun, G.~Yue, Y.~Zhang, Z.~Wei. Exploring the robustness of in-context learning with noisy labels. \emph{ICLR Workshop on Reliable and Responsible Foundation Models}, 2024. arXiv:2404.18191.
+\bibitem{cao} H.~T.~H.~Cao, H.~D.~V.~Trinh, T.~Quan, L.~V.~Truong. Transformers learn robust in-context regression under distributional uncertainty. arXiv:2603.18564, 2026.
+\bibitem{anwar} U.~Anwar, J.~von Oswald, L.~Kirsch, D.~Krueger, S.~Frei. Understanding in-context learning of linear models in transformers through an adversarial lens. \emph{TMLR}, 2025. arXiv:2411.05189.
+\bibitem{jin} Y.~Jin, K.~Balasubramanian, L.~Lai. In-context learning for mixture of linear regressions: existence, generalization and training dynamics. arXiv:2410.14183, 2024.
+\bibitem{huber} P.~J.~Huber. Robust estimation of a location parameter. \emph{Annals of Mathematical Statistics}, 35(1):73--101, 1964.
+\bibitem{dempster} A.~P.~Dempster, N.~M.~Laird, D.~B.~Rubin. Maximum likelihood from incomplete data via the EM algorithm. \emph{Journal of the Royal Statistical Society B}, 39(1):1--38, 1977.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,5 @@
+{
+  "huber_delta": 0.25,
+  "em_random_rate": 0.1,
+  "em_coord_rate": 0.1
+}

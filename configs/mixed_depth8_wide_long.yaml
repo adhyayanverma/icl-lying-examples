@@ -1,0 +1,4 @@
+liars: mixed
+layers: 8
+width: 128   # twice the parameters (about 1.6M)
+steps: 100000   # and twice the training

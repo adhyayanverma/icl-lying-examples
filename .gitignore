@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.pytest_cache/
+checkpoints/
+# Course handout, not ours to publish
+project3.pdf

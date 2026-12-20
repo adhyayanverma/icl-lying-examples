@@ -141,6 +141,3 @@ drawn on the CPU and then moved to the GPU, so every machine scores the same pro
 agree up to floating-point rounding. Training batches are drawn on the GPU for speed, so retraining
 on a different graphics card gives slightly different models.
 
-## Acknowledgments
-
-The plan, the code and a first draft of the report were written with an AI coding assistant.

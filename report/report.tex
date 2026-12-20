@@ -413,7 +413,13 @@ methods must ignore example order. These cost minutes to write and caught mistak
 metric would not have.
 
 \section*{Contributions and Acknowledgments}
-\todo{Team: list what each member did. The handout requires this.}
+Contributions: \emph{Shreyas Kaldate} led the task design and the classical baselines: the prompt
+generator and the liar types, ridge, Huber, EM and the oracle, the baseline settings chosen on
+validation prompts, and the tests for these. \emph{Sumit Shah} led the model and training: the
+transformer, the 12 core training runs, the position-offset fix, and the depth and size experiments.
+\emph{Adhyayan Verma} led the evaluation and analysis: the test protocol, the liar-fraction, transfer
+and position experiments, the influence and failure-case analyses, the figures, this report and the
+repository.
 
 Compute: the 12 core models were trained on an RTX~3060 laptop GPU (about 15 minutes each), and the
 depth and size-test models and all final evaluation on Google Colab (L4 and T4 GPUs).
